@@ -2,6 +2,8 @@
 __pycache__/
 *.py[cod]
 node_modules/
+# Pi runs npm install on Git checkouts. The host supplies all peer dependencies.
+/package-lock.json
 .pi/
 .codegraph/
 .env
