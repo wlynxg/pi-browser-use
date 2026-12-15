@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent 任务面板</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <span class="mark" aria-hidden="true"></span><h1>Pi 对话</h1>
+    <button id="new-session" type="button" title="结束当前对话并开启新会话">＋ 新会话</button>
+    <button class="more" popovertarget="actions" aria-label="更多操作">⋯</button>
+    <div id="actions" popover>
+      <a href="sites.html" target="_blank" rel="noopener">管理站点授权 ↗</a>
+      <button id="open-binding">将当前标签页交给终端任务</button>
+      <button id="reload-extension" title="结束当前会话并加载本地插件代码">重新加载插件</button>
+    </div>
+  </header>
+  <details id="environment">
+    <summary><span id="env-name">当前个人资料</span><span id="env-state" role="status">正在检查连接</span></summary>
+    <div class="env-body">
+      <p class="meta" id="env-id"></p>
+      <form id="env-form">
+        <label for="env-label">个人资料名称</label>
+        <div class="env-row"><input id="env-label" maxlength="40" required placeholder="工作或个人" autocomplete="off"><button id="env-save" disabled>保存</button></div>
+        <label class="env-check"><input id="env-markers" type="checkbox">在标签标题和页面上显示操作标记</label>
+      </form>
+      <hr>
+      <div class="env-row">
+        <button type="button" id="env-pause" disabled>暂停终端操作</button>
+        <button type="button" id="env-connect" disabled>断开连接</button>
+      </div>
+      <p class="meta">只控制本个人资料的终端连接。暂停后拒绝新操作，已派发的动作可能完成。</p>
+      <p id="env-error" class="failure" role="alert"></p>
+      <p id="env-feedback" role="status"></p>
+      <h2>本窗口任务</h2><ul id="env-tasks"></ul>
+    </div>
+  </details>
+  <section id="cooperation" aria-label="当前页面协作" hidden>
+    <div class="assist-heading"><strong>前台协作</strong><span>限指定页面</span></div>
+    <div id="assist-pages"></div>
+    <p id="assist-notice" role="status"></p>
+  </section>
+  <dialog class="card" id="binding-dialog" aria-labelledby="binding">
+      <div class="dialog-heading"><h2 id="binding">将当前标签页交给终端任务</h2><button class="close" aria-label="关闭">×</button></div>
+      <form id="binding-form">
+        <label for="task">任务名称</label>
+        <input id="task" name="task" maxlength="80" placeholder="例如：画布资产权限验收" autocomplete="off">
+        <p class="meta">只在插件内绑定，保留原有分组。终端使用相同任务名和标签 ID 接管，不能关闭借用页。</p>
+        <button id="bind" disabled>绑定标签页</button>
+        <output id="result" role="status"></output>
+      </form>
+  </dialog>
+  <main>
+    <p id="init-error" role="alert" hidden></p>
+    <section class="chat" aria-label="与 Pi 对话">
+      <div id="messages" aria-label="对话记录" tabindex="0">
+        <section id="welcome" aria-labelledby="welcome-title">
+          <span class="monogram" aria-hidden="true">π</span>
+          <h2 id="welcome-title">想了解这个页面的什么？</h2>
+          <div class="starters"><button type="button">总结当前页面</button><button type="button">找出页面中的关键数据</button></div>
+        </section>
+      </div>
+      <div id="pi-questions" aria-live="polite"></div>
+      <form id="composer">
+        <div id="image-draft" aria-label="待发送图片"></div>
+        <div id="annotations" aria-label="元素标注"></div>
+        <textarea id="message" aria-label="发给 Pi 的消息" placeholder="询问 Pi，或粘贴截图…" rows="2" maxlength="16000"></textarea>
+        <div class="send-row"><span class="attachment" title="发送时自动附上当前标签页">当前标签页</span><button type="button" id="annotate" aria-pressed="false">标注元素</button><button id="send-message" aria-label="发送消息" title="发送消息" disabled>↑</button><button type="button" id="stop" aria-label="停止任务" title="停止任务" hidden>■</button></div>
+        <p id="chat-status" role="status"></p>
+      </form>
+    </section>
+    <details class="history"><summary>本窗口操作记录</summary>
+      <div class="history-scroll" tabindex="0" aria-label="操作记录"><p id="current" role="status">空闲</p>
+      <ol id="events"></ol><p id="empty" hidden>本窗口暂无操作记录</p></div>
+    </details>
+  </main>
+  <script src="panel.js"></script>
+  <script src="vendor/markdown-it.min.js"></script>
+  <script type="module" src="chat.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "@wlynxg/pi-browser-use",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Control personal Chrome profiles from Pi with background tasks and explicit current-page assistance.",
+  "keywords": ["pi-package", "chrome-extension", "native-messaging"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wlynxg/pi-browser-use.git"
+  },
+  "pi": {
+    "extensions": ["./extensions/browser-control.ts", "./extensions/browser-guard.ts"],
+    "skills": ["./skills"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

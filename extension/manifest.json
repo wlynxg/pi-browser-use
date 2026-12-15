@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Agent 浏览器插件",
+  "description": "按个人资料连接 Pi，支持独立标签等待、精简回读与单页授权协作。",
+  "version": "1.6.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7gGun0NYTCcpVXBoKgmfI2m0t+Xzn1IVGwA2QNSfJYYB2Kx5GN1WrctMhJ2FiQkkJoUozJ1t3jiCT8u5hld2pbTbhTTiR48q7NjAIUeAQabXA53CyUxgJmdM1CCOKw5CTt4XyVRvc+XdMwz7aG7HNdQYhPQR1C2wh8Z4V3jz3SncyTcFVW1Gq8oLly7gQ0pEEZH8A96bng/lSHO3EkGd4fgy3G/Gka0DaN0PbpYISuaTEcWfrVSg3SlZpZm5DF3dzTNcjx3SQqXfg8MdvfYiB3qoXpSQY43/V4GYMnYNHbt317Xc3nxBZJuNqsKIJM8zJ+67oQECrRmm0HRICcqGswIDAQAB",
+  "permissions": ["scripting", "nativeMessaging", "storage", "alarms", "sidePanel", "contextMenus"],
+  "host_permissions": ["https://*/*", "http://*/*"],
+  "action": {"default_title": "Agent 任务面板"},
+  "side_panel": {"default_path": "panel.html"},
+  "commands": {"_execute_action": {"suggested_key": {"default": "Alt+Shift+A"}, "description": "打开 Agent 任务面板"}},
+  "background": {"service_worker": "worker.js", "type": "module"}
+}
