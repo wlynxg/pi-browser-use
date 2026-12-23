@@ -28,10 +28,8 @@ function risks(name: string, command: string): Scope[] {
 }
 
 export default function browserGuard(pi: ExtensionAPI) {
-  let permit: { scope: Scope; expires: number; session: string } | undefined;
-  const clear = () => { permit = undefined; };
-  pi.on("session_shutdown", clear);
-  pi.on("agent_settled", clear);
+  let nativeDeclined = false;
+  pi.on("agent_settled", () => { nativeDeclined = false; });
   // 旧会话容易沿用 CLI 模板。只提醒入口，不重放已执行的命令，也不改变工具启用设置。
   let reminded = false;
   pi.on("tool_result", event => {
@@ -43,20 +41,6 @@ export default function browserGuard(pi: ExtensionAPI) {
       ? "本会话已加载 browser_control。后续日常网页操作用原生工具和当前任务绑定，批量填写用 batch。先核对结果，禁止重发。"
       : "本会话没有启用 browser_control。请核对工具选择或在 Pi 空闲时 /reload，CLI 只支持后台操作。";
     return { content: [...event.content, { type: "text" as const, text }], structuredContent: event.structuredContent };
-  });
-  pi.registerCommand("browser-once", {
-    description: "只允许下一次指定浏览器操作，参数 foreground、input、debug 或 cancel",
-    handler: async (args, ctx) => {
-      clear();
-      const scope = args.trim();
-      if (scope === "cancel") return ctx.ui.notify("已撤销浏览器临时授权", "info");
-      if (scope !== "foreground" && scope !== "input" && scope !== "debug") {
-        return ctx.ui.notify("请选择 foreground（切换）、input（系统输入）、debug（调试）或 cancel", "warning");
-      }
-      if (ctx.mode !== "tui" || !ctx.isIdle()) return ctx.ui.notify("请在空闲的 Pi 终端中授权", "warning");
-      permit = { scope, expires: Date.now() + 90_000, session: ctx.sessionManager.getSessionId() };
-      ctx.ui.notify(`仅本会话下一轮允许一次 ${scope} 调用，90 秒内有效。可用 /browser-once cancel 撤销。`, "info");
-    },
   });
 
   pi.on("tool_call", async (event, ctx) => {
@@ -73,15 +57,20 @@ export default function browserGuard(pi: ExtensionAPI) {
     } else return;
     const scopes = risks(name, command);
     if (!scopes.length) return;
-    const grant = permit;
-    clear();
-    if (!grant || scopes.length !== 1 || grant.scope !== scopes[0] || grant.session !== ctx.sessionManager.getSessionId() || grant.expires <= Date.now()) {
-      return { block: true, reason: `已阻止日常浏览器操作（${scopes.join("、")}）。普通网页交互用 browser_control，指定活动页用 mode=assist。如缺工具请在空闲时 /reload。禁止换脚本或调试通道重试。` };
-    }
-    if (grant.scope === "debug" && /\b(?:while|for)\s*\(|\b(?:while|until)\s+|\bfor\s+\w+\s+in\b|\bretry\b|setInterval\s*\(/i.test(command)) {
+    if (scopes.length > 1) return { block: true, reason: "这次调用混合了多种原生操作。请按具体目标分别执行。" };
+    const [scope] = scopes;
+    if (scope === "debug" && /\b(?:while|for)\s*\(|\b(?:while|until)\s+|\bfor\s+\w+\s+in\b|\bretry\b|setInterval\s*\(/i.test(command)) {
       return { block: true, reason: "单次调试授权禁止循环重连。" };
     }
-    if (grant.scope === "input") {
+    if (nativeDeclined) return { block: true, reason: "用户已取消本轮原生浏览器操作。" };
+    if (ctx.mode !== "tui" || !ctx.hasUI) return { block: true, reason: "当前客户端无法确认原生浏览器调用，网页操作请使用 browser_control。" };
+    const actions: Record<Scope, string> = { foreground: "切换浏览器窗口或标签", input: "向前台浏览器发送系统输入", debug: "连接浏览器调试接口" };
+    const accepted = await ctx.ui.confirm(actions[scope], "允许上方这一次工具调用？", { signal: ctx.signal });
+    if (!accepted || ctx.signal?.aborted) {
+      nativeDeclined = true;
+      return { block: true, reason: "已取消本轮原生浏览器操作。" };
+    }
+    if (scope === "input") {
       // 只读系统前台应用，不发 Apple Events，不替用户激活窗口。
       const front = await pi.exec("/usr/bin/osascript", ["-l", "JavaScript", "-e",
         'ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName)'], { timeout: 2000 });

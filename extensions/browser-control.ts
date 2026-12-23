@@ -27,6 +27,7 @@ const params = Type.Object({
   site: Type.Optional(Type.String({ description: "windows only, exact HTTP(S) origin to find matching titles" })),
   url: Type.Optional(Type.String({ description: "open only, HTTP(S)" })),
   ref: Type.Optional(ref), value: Type.Optional(value), waitFor: Type.Optional(waitFor),
+  manualStep: Type.Optional(Type.String({ minLength: 1, maxLength: 600, description: "handoff only. Describe all remaining manual steps on this page, such as both image selections. Pi can wait for Done and re-read the same tab in this run." })),
   steps: Type.Optional(Type.Array(step, { minItems: 1, maxItems: 32, description: "batch only. Fill/select current refs, optionally end with one click or key. Stop at the first unverified result." })),
   tabIds: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }), { minItems: 1, maxItems: 32, uniqueItems: true, description: "closeMany only. IDs of this task's finished, disposable tabs. Preserve drafts and review pages." })),
   view: Type.Optional(Type.String({ enum: ["auto", "dialog", "page", "text"], description: "snapshot only. auto prefers the dialog. text returns visible text without replacing refs." })),
@@ -106,15 +107,19 @@ function validateAction(args: Pick<Args, "op" | "ref" | "value" | "waitFor">): R
 }
 
 const safe = (s: string) => s.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").slice(0, 100);
+const filePickerHelp = "本版由用户在网页上选择文件。同页所需文件和用途一次列清，选好后在原标签继续保存和核对。无需输入终端授权命令或限时切换窗口。";
 const choices = ["允许本次任务在此页连续操作", "仅允许本次动作", "保持后台，不执行此动作", "拒绝并停止协作"];
 type Target = { session: string; args: Args; channel: string; handoff: boolean; canResume: boolean; checked: boolean; stopped?: string; reason?: string };
 
 export default function browserControl(pi: ExtensionAPI) {
   const pages = new Map<string, Target>();
+  // 显式绑定的当前页可以直接进入原生协作确认，后台新页仍走后台模式。
+  const attachedCurrent = new Set<string>();
   const declined = new Set<string>();
   const queues = new Map<string, Promise<Reply>>();
   let prompting = false;
   async function end(all: boolean) {
+    attachedCurrent.clear();
     declined.clear();
     const closing: Promise<Reply>[] = [];
     for (const [key, page] of pages) {
@@ -148,7 +153,8 @@ export default function browserControl(pi: ExtensionAPI) {
     const write = writes.has(args.op);
     if (write && page.stopped) return fail(page.stopped, `${page.reason || "协作已暂停"}。请从侧栏交还此页，回读原页后重新申请，未派发动作`);
     if (write && declined.has(key)) return fail("ASSIST_DECLINED", "本轮已停止对此页写入，请保持现场");
-    const operation = { ...args, task, mode: args.mode ?? (current ? "assist" : "background") };
+    const preferredMode = current || (write && attachedCurrent.has(key)) ? "assist" : "background";
+    const operation = { ...args, task, mode: args.mode ?? preferredMode };
     if (write && operation.mode === "assist" && !ctx.hasUI) return fail("UI_REQUIRED", "当前环境不支持 Pi 交互确认，未执行动作");
     if (write && page.handoff && !page.checked) return fail("HANDOFF_PENDING", page.canResume ? "先在原页面和框架 snapshot 核对用户完成的步骤" : "已交给用户，请等用户回复后继续");
     if (write && operation.mode === "assist" && prompting) return fail("APPROVAL_BUSY", "另一个页面正在等待确认，本页尚未派发动作");
@@ -192,6 +198,19 @@ export default function browserControl(pi: ExtensionAPI) {
       pages.set(key, page);
     }
     if (["ASSIST_PAUSED", "USER_TAKEOVER", "RESULT_UNKNOWN", "CONNECTION_LOST"].includes(reply.code ?? "")) declined.add(key);
+    if (reply.ok && args.op === "attach") {
+      const attached = reply.result as { active?: boolean } | undefined;
+      if (attached?.active) attachedCurrent.add(key);
+      else attachedCurrent.delete(key);
+    } else if (reply.ok && ["finish", "release", "close"].includes(args.op)) attachedCurrent.delete(key);
+    if (write && reply.code === "FILE_PICKER_REQUIRED" && !["paused", "takeover"].includes(reply.assist ?? "")) {
+      // 这里只报告能力。其余字段仍可编辑，等同页的人工步骤齐备再统一交接。
+      return { ...reply, error: filePickerHelp, result: { performed: false, manualStep: "selectFiles" } };
+    }
+    if (args.op === "capabilities" && reply.ok) {
+      const caps = reply.result as Record<string, unknown>;
+      if (caps?.filePicker === "user") return { ...reply, result: { ...caps, filePickerHelp } };
+    }
     if (args.op === "browsers" && reply.ok && reply.bridgeProtocol !== protocol) return fail("RELOAD_REQUIRED", "请同步更新本机浏览器桥接");
     return reply;
   }
@@ -205,6 +224,32 @@ export default function browserControl(pi: ExtensionAPI) {
     return next.finally(() => { if (queues.get(key) === next) queues.delete(key); });
   }
 
+  async function manualHandoff(args: Args, ctx: ExtensionContext, signal?: AbortSignal): Promise<Reply> {
+    const handoff = await single(args, ctx, signal);
+    if (!handoff.ok || !ctx.hasUI || prompting) return handoff;
+    const message = args.manualStep!.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, " ").trim();
+    const done = "已完成，Pi 继续";
+    let answer: string | undefined;
+    prompting = true;
+    try {
+      answer = await ctx.ui.select(`在原浏览器标签完成这一步\n${message}`, [done, "稍后处理"], { signal });
+    } finally { prompting = false; }
+    signal?.throwIfAborted();
+    if (answer !== done) return handoff;
+    const { browserId, windowId, tabId, frameId, task } = args;
+    const key = JSON.stringify([ctx.sessionManager.getSessionId(), browserId, windowId, tabId, task?.trim()]);
+    const page = pages.get(key);
+    if (page?.handoff) { page.canResume = true; page.checked = false; }
+    // “已完成”仅触发原页回读，后续写入仍沿用原文档和协作状态。
+    const observed = await single({ op: "snapshot", browserId, windowId, tabId, frameId, task }, ctx, signal);
+    if (!observed.ok) return observed;
+    if (observed.assist === "paused" || observed.assist === "takeover") {
+      return { ...observed, ok: false, code: observed.assist === "takeover" ? "USER_TAKEOVER" : "ASSIST_PAUSED",
+        error: observed.assistReason || "已回读原页，等待用户从侧栏交还后继续写入" };
+    }
+    return { ...observed, result: { ...(observed.result as object), awaitingUser: false } };
+  }
+
   async function dispatch(args: Args, ctx: ExtensionContext, signal?: AbortSignal): Promise<Reply> {
     const { op, steps, tabIds } = args;
     if (op !== "browsers" && !args.browserId) return fail("BROWSER_REQUIRED", "请从 browsers 选择完整的个人资料 ID");
@@ -214,6 +259,10 @@ export default function browserControl(pi: ExtensionAPI) {
     }
     if (op !== "snapshot" && [args.view, args.query, args.offset, args.limit].some(v => v !== undefined)) return fail("INVALID_ARGUMENT", "筛选与分页参数仅适用于 snapshot");
     if ((op !== "batch" && steps) || (op !== "closeMany" && tabIds)) return fail("INVALID_ARGUMENT", "请核对操作类型与批量参数");
+    if (args.manualStep !== undefined) {
+      if (op !== "handoff" || !args.manualStep.trim()) return fail("INVALID_ARGUMENT", "manualStep 仅用于 handoff 的具体人工步骤");
+      return queued(args, () => manualHandoff(args, ctx, signal));
+    }
     if (op === "closeMany") {
       if (!tabIds?.length || args.tabId != null || new Set(tabIds).size !== tabIds.length) return fail("INVALID_ARGUMENT", "请仅通过 tabIds 指定本任务已用完的标签，不能重复");
       const completed: number[] = [];
@@ -267,7 +316,7 @@ export default function browserControl(pi: ExtensionAPI) {
     name: "browser_control", label: "浏览器操作", parameters: params, exposure: "model-only",
     description: "Operate daily browsers. Start with browsers, windows, attach/open, then snapshot. Prefer batch for multiple stable fields and closeMany for explicit finished tabs. Use mode=assist for current-page writes with Pi consent. Use handoff before manual work. After a user reply inspect the same page. Pause or takeover requires sidebar return. Refs change on every controls snapshot. Output capped at 50 KB.",
     promptSnippet: "Control daily browser tabs in the background or with native Pi consent on the current page",
-    promptGuidelines: ["Use browser_control and pi-browser-control for daily browser tasks. Prefer batch to individual fill calls. Reuse compact action snapshots. Use snapshot query or view=text for focused reads. Preserve the active page and drafts. Never replay uncertain actions or switch tabs to bypass a pause."],
+    promptGuidelines: ["Use browser_control and pi-browser-control to complete the user's specified browser changes, including saving and checking the result. Prefer batch for known fields. Explicitly attached active tabs use native assist consent. For a user file picker, finish the other fields, then use one handoff with manualStep for the files. Done re-reads the same tab; no timed terminal command is needed. Preserve drafts, pauses and takeover. Never replay an uncertain write."],
     async execute(_id, args, signal, _update, ctx) {
       return output(await dispatch(args, ctx, signal), args.offset);
     },
